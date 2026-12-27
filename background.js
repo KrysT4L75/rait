@@ -1,7 +1,29 @@
+const menuId = "replace-all-in-tabs";
 browser.contextMenus.create({
-    id: "replace-all-in-tabs",
+    id: menuId,
     title: "Replace All In Tabs",
-    contexts: ["bookmark"]
+    contexts: ["bookmark"],
+    visible: false
+});
+
+// Firefox uses the same context for folders, individual bookmarks and separators.
+let shownBookmarkId;
+browser.contextMenus.onShown.addListener(async ({ bookmarkId }) => {
+    if (!bookmarkId) return;
+    shownBookmarkId = bookmarkId;
+
+    // The bookmark or the menu may be gone by the time the lookup finishes.
+    const [node] = await browser.bookmarks.get(bookmarkId).catch(() => []);
+    if (shownBookmarkId === bookmarkId && node?.type === "folder") {
+        await browser.contextMenus.update(menuId, { visible: true });
+        await browser.contextMenus.refresh();
+    }
+});
+
+browser.contextMenus.onHidden.addListener(() => {
+    if (!shownBookmarkId) return;
+    shownBookmarkId = null;
+    return browser.contextMenus.update(menuId, { visible: false });
 });
 
 // Default options (used if storage is unset)
@@ -92,6 +114,9 @@ async function updateAndRemoveOldTabs(originalTabs, bookmarks, recurseTasks, upd
     try {
         await Promise.all(recurseTasks);
         const arrayOfResults = await Promise.all(updateTasks);
+
+        // Never close existing tabs when there was nothing to open.
+        if (arrayOfResults.length === 0) return;
 
         let okResults = arrayOfResults.filter(v => v.ok);
         let successfulTabIds = new Set(okResults.map(res => res.tab.id));
@@ -224,11 +249,8 @@ async function replaceAllInTabs(id) {
     }
 }
 
-browser.contextMenus.onClicked.addListener((info, _tab) => {
-  // The 'tab' parameter provided by the API is not used in this listener.
-  switch (info.menuItemId) {
-    case "replace-all-in-tabs":
-	replaceAllInTabs(info.bookmarkId);
-	break;
-  }
+browser.contextMenus.onClicked.addListener(({ menuItemId, bookmarkId }) => {
+    if (menuItemId === menuId && bookmarkId) {
+        return replaceAllInTabs(bookmarkId);
+    }
 });
